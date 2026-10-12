@@ -1,0 +1,154 @@
+<#
+.SYNOPSIS
+  Installs an Indywall firewall VM on this Hyper-V host.
+
+.DESCRIPTION
+  Creates a WAN switch (on a physical network adapter) and an internal LAN
+  switch, creates the Indywall VM from the Indywall ISO and starts it. You
+  run the Indywall installer in the VM console it opens (log in as
+  "installer"); the script waits for the installed system, ejects the ISO
+  and checks that the web GUI answers on the LAN.
+
+  Indywall assigns its first network adapter to LAN (192.168.1.1/24, with
+  a DHCP server) and the second to WAN (DHCP from your network); the VM is
+  wired in that order and this computer gets a LAN address by DHCP.
+
+.EXAMPLE
+  .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.5-dvd-amd64.iso
+
+.EXAMPLE
+  .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.5-dvd-amd64.iso -WanAdapter Ethernet -MemoryGB 16
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$IsoPath,
+    [string]$VmName = 'Indywall',
+    [string]$VmPath = '',
+    [ValidateRange(2, 64)][int]$Cpu = 4,
+    [ValidateRange(4, 256)][int]$MemoryGB = 8,
+    [ValidateRange(32, 2048)][int]$DiskGB = 64,
+    [string]$WanSwitch = 'Indywall-WAN',
+    [string]$LanSwitch = 'Indywall-LAN',
+    [string]$WanAdapter = '',
+    # $false hands the WAN adapter to the firewall alone: this computer then
+    # reaches the internet only through Indywall's LAN
+    [bool]$ShareWanWithHost = $true,
+    [string]$LanAddress = '192.168.1.1',
+    [ValidateRange(10, 240)][int]$InstallTimeoutMin = 60,
+    [switch]$NonInteractive
+)
+
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib\Indywall.HyperV.psm1') -Force -DisableNameChecking
+$log = Initialize-IWLog -Directory (Join-Path $PSScriptRoot 'logs')
+
+Write-Host ''
+Write-Host '  Indywall - Hyper-V installation' -ForegroundColor White
+Write-Host "  log: $log" -ForegroundColor DarkGray
+
+# -- 1. Checks --------------------------------------------------------------
+Write-IWStep 'Checking this computer'
+if (-not (Test-IWElevated)) { throw 'Run this script from an elevated PowerShell (Run as Administrator).' }
+if (-not (Get-Command Get-VMSwitch -ErrorAction SilentlyContinue)) {
+    throw 'Hyper-V is not enabled: Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All, then reboot.'
+}
+if ((Get-Service vmms -ErrorAction SilentlyContinue).Status -ne 'Running') { throw 'The Hyper-V service (vmms) is not running.' }
+Write-IWOk 'Hyper-V is available'
+
+$IsoPath = (Resolve-Path $IsoPath).Path
+$checksum = Test-IWIsoChecksum -IsoPath $IsoPath
+if ($checksum -eq $false) { throw "$IsoPath does not match its .sha256 file: download or copy it again." }
+if ($checksum) { Write-IWOk "ISO checksum matches ($(Split-Path -Leaf $IsoPath))" }
+else { Write-IWWarn "no $(Split-Path -Leaf $IsoPath).sha256 next to the ISO; not verified" }
+
+if (Get-VM -Name $VmName -ErrorAction SilentlyContinue) {
+    throw "A VM named '$VmName' already exists. Remove it with .\Uninstall-Indywall.ps1 -VmName $VmName or pass another -VmName."
+}
+if (-not $VmPath) { $VmPath = (Get-VMHost).VirtualMachinePath }
+
+$hostGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
+if ($hostGB -lt ($MemoryGB + 2)) { throw "This computer has $hostGB GB; the VM needs $MemoryGB GB plus room for Windows. Lower -MemoryGB." }
+Write-IWOk "memory: $hostGB GB installed, $MemoryGB GB for the VM (fixed)"
+$drive = (Split-Path -Qualifier $VmPath).TrimEnd(':')
+$freeGB = [math]::Round((Get-PSDrive -Name $drive).Free / 1GB, 1)
+if ($freeGB -lt 20) { throw "Only $freeGB GB free on ${drive}:; Indywall needs about 20 GB (its $DiskGB GB disk grows as needed)." }
+Write-IWOk "disk: $freeGB GB free on ${drive}:"
+
+# Indywall's LAN is 192.168.1.0/24; a network this computer already uses
+# with that range would make the firewall unreachable from here
+$lanPrefix = ($LanAddress -replace '\.\d+$', '.')
+$clash = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.IPAddress.StartsWith($lanPrefix) -and $_.InterfaceAlias -ne "vEthernet ($LanSwitch)" }
+if ($clash) {
+    throw "This computer already has $($clash[0].IPAddress) on '$($clash[0].InterfaceAlias)', in Indywall's LAN range ${lanPrefix}0/24. Use a computer on another network, or change Indywall's LAN address after installing from a computer on the LAN switch."
+}
+Write-IWOk "no other network here uses ${lanPrefix}0/24"
+
+# -- 2. Switches ------------------------------------------------------------
+Write-IWStep 'Virtual switches'
+$adapter = Resolve-IWWanAdapter -Configured $WanAdapter -SwitchName $WanSwitch -NonInteractive:$NonInteractive
+if (New-IWSwitch -Name $WanSwitch -Type External -AdapterName $adapter -AllowManagementOS $ShareWanWithHost) {
+    Write-IWOk "$WanSwitch created on '$adapter' (shared with this computer: $ShareWanWithHost)"
+} else {
+    Write-IWOk "$WanSwitch exists"
+}
+Write-IWInfo "VMQ on '$adapter': $(Disable-IWAdapterVmq -AdapterName $adapter)"
+if (New-IWSwitch -Name $LanSwitch -Type Internal) { Write-IWOk "$LanSwitch created" } else { Write-IWOk "$LanSwitch exists" }
+$alias = Set-IWHostLanDhcp -SwitchName $LanSwitch
+Write-IWOk "'$alias' takes its address from Indywall's DHCP"
+
+# -- 3. VM ------------------------------------------------------------------
+Write-IWStep "VM $VmName"
+$disk = New-IWFirewallVm -Name $VmName -Path $VmPath -IsoPath $IsoPath -LanSwitch $LanSwitch -WanSwitch $WanSwitch `
+    -Cpu $Cpu -MemoryGB $MemoryGB -DiskGB $DiskGB
+Write-IWOk "created: Generation 1, $Cpu CPUs, $MemoryGB GB, $DiskGB GB disk ($disk)"
+
+# -- 4. Install -------------------------------------------------------------
+Write-IWStep 'Indywall installer'
+Start-VM -Name $VmName
+Start-Process vmconnect.exe -ArgumentList 'localhost', $VmName -ErrorAction SilentlyContinue
+Write-IWAction 'In the VM window that just opened' @(
+    'Wait for the login prompt (a few minutes), then log in as "installer" with password "indywall".',
+    'Follow the installer. At "Final Configuration" set the root password (required; at least 8 characters), optionally the host name, GeoIP key and license key, then "Complete Install" and "Reboot now".',
+    'Leave this window open: it continues once Indywall has started from its disk.'
+)
+
+$script:lastUptime = (Get-VM -Name $VmName).Uptime
+$installed = Wait-IWCondition -TimeoutSec ($InstallTimeoutMin * 60) -PollSec 10 -What 'the installer to finish and reboot' -Condition {
+    # a reboot shows as the uptime going back; the disk only holds a few MB
+    # until the installer has written the system to it
+    $uptime = (Get-VM -Name $VmName).Uptime
+    $rebooted = $uptime -lt $script:lastUptime
+    $script:lastUptime = $uptime
+    $rebooted -and (Get-VHD -Path $disk).FileSize -gt 1GB
+}
+if (-not $installed) { throw "No completed installation after $InstallTimeoutMin minutes. Rerun after finishing in the VM, or see $log." }
+Set-VMDvdDrive -VMName $VmName -ControllerNumber 1 -ControllerLocation 0 -Path $null
+Write-IWOk 'installed; ISO ejected, the VM starts from its disk'
+
+# -- 5. First boot ----------------------------------------------------------
+Write-IWStep 'First boot'
+$up = Wait-IWCondition -TimeoutSec 900 -PollSec 10 -What "the web GUI on https://$LanAddress" -Condition {
+    (Get-IWHostLanAddress -SwitchName $LanSwitch) -and (Test-IWTcpPort -ComputerName $LanAddress -Port 443)
+}
+$hostIp = Get-IWHostLanAddress -SwitchName $LanSwitch
+if (-not $up) {
+    Write-IWWarn "the web GUI did not answer within 15 minutes (this computer's LAN address: $hostIp)"
+    Write-IWAction 'Check in the VM console' @(
+        'Log in as root. The console menu shows LAN and WAN addresses: LAN should be 192.168.1.1 on hn0, WAN an address from your network on hn1.',
+        'If the interfaces are swapped, use option 1 (Assign interfaces): LAN = hn0, WAN = hn1.'
+    )
+    exit 1
+}
+Write-IWOk "this computer has $hostIp on the Indywall LAN"
+
+Write-Host ''
+Write-Host '  Indywall is running.' -ForegroundColor Green
+Write-Host "    Web GUI:   https://$LanAddress   (user root, the password you set)" -ForegroundColor White
+Write-Host '    The first boot keeps setting up intrusion prevention, CrowdSec, the threat feeds and DNS filtering' -ForegroundColor Gray
+Write-Host '    in the background once WAN has internet; the dashboard shows their state.' -ForegroundColor Gray
+if (-not $ShareWanWithHost) {
+    Write-Host '    This computer now reaches the internet only through Indywall (set its gateway/DNS to the LAN).' -ForegroundColor Gray
+}
+Write-Host "    Log: $log" -ForegroundColor DarkGray
+Write-IWLog "done: $VmName, GUI https://$LanAddress, host LAN $hostIp" 'OK'
