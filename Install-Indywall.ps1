@@ -14,10 +14,10 @@
   wired in that order and this computer gets a LAN address by DHCP.
 
 .EXAMPLE
-  .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.5-dvd-amd64.iso
+  .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.6-dvd-amd64.iso
 
 .EXAMPLE
-  .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.5-dvd-amd64.iso -WanAdapter Ethernet -MemoryGB 16
+  .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.6-dvd-amd64.iso -WanAdapter Ethernet -MemoryGB 16
 #>
 [CmdletBinding()]
 param(
