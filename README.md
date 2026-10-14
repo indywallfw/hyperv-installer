@@ -12,6 +12,20 @@ the root password.
 .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.6-dvd-amd64.iso
 ```
 
+If PowerShell refuses with "is not digitally signed", Windows has marked
+the downloaded files as coming from the internet. Unblock them once from
+the installer folder (this covers `lib\` too), then run the script again:
+
+```powershell
+Get-ChildItem -Recurse | Unblock-File
+```
+
+Or bypass the policy for a single run without changing any settings:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.6-dvd-amd64.iso
+```
+
 ```
             internet
                |
