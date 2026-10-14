@@ -135,6 +135,18 @@ function Test-IWIsoChecksum {
     return ($actual -ieq $expected)
 }
 
+<#
+.SYNOPSIS
+  Installed and currently available physical memory, in GB.
+#>
+function Get-IWHostMemory {
+    $os = Get-CimInstance Win32_OperatingSystem
+    [pscustomobject]@{
+        TotalGB = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)   # both in KB
+        FreeGB  = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
+    }
+}
+
 # -- Network ----------------------------------------------------------------
 
 function Get-IWWanCandidates {
@@ -310,6 +322,6 @@ function New-IWFirewallVm {
 }
 
 Export-ModuleMember -Function Initialize-IWLog, Write-IWLog, Write-IWStep, Write-IWInfo, Write-IWOk,
-    Write-IWWarn, Write-IWAction, Test-IWElevated, Wait-IWCondition, Test-IWTcpPort, Test-IWIsoChecksum,
+    Write-IWWarn, Write-IWAction, Test-IWElevated, Get-IWHostMemory, Wait-IWCondition, Test-IWTcpPort, Test-IWIsoChecksum,
     Get-IWWanCandidates, Resolve-IWWanAdapter, New-IWSwitch, Disable-IWAdapterVmq, Set-IWHostLanDhcp,
     Get-IWHostLanAddress, New-IWFirewallVm

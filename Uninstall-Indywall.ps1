@@ -3,9 +3,11 @@
   Removes the Indywall VM made by Install-Indywall.ps1.
 
 .DESCRIPTION
-  Turns the VM off and removes it. Its disk and the two switches stay unless
-  -RemoveDisk and -RemoveSwitches are given: the disk holds the firewall's
-  configuration, and removing the WAN switch briefly drops this computer's
+  Turns the VM off and removes it. You are asked whether to delete its disk
+  too (it holds the firewall's installed system and configuration); delete
+  it for a clean reinstall. -RemoveDisk deletes it without asking,
+  -RemoveDisk:$false keeps it. The two switches stay unless -RemoveSwitches
+  is given: removing the WAN switch briefly drops this computer's
   connection on that adapter.
 
 .EXAMPLE
@@ -32,8 +34,27 @@ if ($vm) {
         Get-VMSnapshot -VMName $VmName -ErrorAction SilentlyContinue | Remove-VMSnapshot
         Remove-VM -Name $VmName -Force
         Write-IWOk "VM $VmName removed"
+        if ($disks -and -not $PSBoundParameters.ContainsKey('RemoveDisk')) {
+            Write-Host ''
+            foreach ($d in $disks) {
+                $size = [math]::Round((Get-Item $d -ErrorAction SilentlyContinue).Length / 1GB, 1)
+                Write-Host "    disk: $d ($size GB)"
+            }
+            Write-Host '    It holds the installed firewall and its configuration. If you keep it, a reinstall with' -ForegroundColor Gray
+            Write-Host '    the same VM name reuses it and starts this old system instead of the installer.' -ForegroundColor Gray
+            $answer = Read-Host '    Delete the disk as well? [y/N]'
+            $RemoveDisk = $answer -match '^\s*y(es)?\s*$'
+        }
         if ($RemoveDisk) {
-            foreach ($d in $disks) { Remove-Item -Path $d -Force; Write-IWOk "disk $d removed" }
+            foreach ($d in $disks) {
+                Remove-Item -Path $d -Force -ErrorAction SilentlyContinue
+                if (Test-Path $d) { Write-IWWarn "could not delete $d; delete it by hand before reinstalling" } else { Write-IWOk "disk $d removed" }
+                # the VM's own folder, if nothing else is left in it
+                $dir = Split-Path -Parent $d
+                if ((Test-Path $dir) -and -not (Get-ChildItem -Path $dir -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+                    Remove-Item -Path $dir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
         } elseif ($disks) {
             Write-IWInfo "disk kept: $($disks -join ', ')"
         }

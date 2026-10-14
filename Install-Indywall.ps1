@@ -18,6 +18,10 @@
 
 .EXAMPLE
   .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.6-dvd-amd64.iso -WanAdapter Ethernet -MemoryGB 16
+
+.NOTES
+  Without -MemoryGB the VM gets 8 GB, or less (down to 4 GB) when this
+  computer does not have that much free memory right now.
 #>
 [CmdletBinding()]
 param(
@@ -25,7 +29,7 @@ param(
     [string]$VmName = 'Indywall',
     [string]$VmPath = '',
     [ValidateRange(2, 64)][int]$Cpu = 4,
-    [ValidateRange(4, 256)][int]$MemoryGB = 8,
+    [ValidateRange(4, 256)][int]$MemoryGB = 8,  # without it: up to 8, sized to free memory
     [ValidateRange(32, 2048)][int]$DiskGB = 64,
     [string]$WanSwitch = 'Indywall-WAN',
     [string]$LanSwitch = 'Indywall-LAN',
@@ -41,6 +45,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\Indywall.HyperV.psm1') -Force -DisableNameChecking
 $log = Initialize-IWLog -Directory (Join-Path $PSScriptRoot 'logs')
+# record whatever stops the script, so the log shows why it ended
+trap { Write-IWLog "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" 'ERROR'; break }
 
 Write-Host ''
 Write-Host '  Indywall - Hyper-V installation' -ForegroundColor White
@@ -66,9 +72,24 @@ if (Get-VM -Name $VmName -ErrorAction SilentlyContinue) {
 }
 if (-not $VmPath) { $VmPath = (Get-VMHost).VirtualMachinePath }
 
-$hostGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
-if ($hostGB -lt ($MemoryGB + 2)) { throw "This computer has $hostGB GB; the VM needs $MemoryGB GB plus room for Windows. Lower -MemoryGB." }
-Write-IWOk "memory: $hostGB GB installed, $MemoryGB GB for the VM (fixed)"
+# the VM's memory is fixed and has to be free when it starts, so size it
+# by what is available now rather than by what is installed
+$memory = Get-IWHostMemory
+$fitsGB = [math]::Floor($memory.FreeGB - 1)   # 1 GB left for Hyper-V and Windows
+if ($PSBoundParameters.ContainsKey('MemoryGB')) {
+    if ($fitsGB -lt $MemoryGB) {
+        throw "Only $($memory.FreeGB) GB of $($memory.TotalGB) GB is free; the VM needs $MemoryGB GB. Close programs, or pass a lower -MemoryGB (4 at least)."
+    }
+} else {
+    if ($fitsGB -lt 4) {
+        throw "Only $($memory.FreeGB) GB of $($memory.TotalGB) GB is free; Indywall needs at least 4 GB plus 1 GB for Hyper-V. Close programs and run this again."
+    }
+    $MemoryGB = [math]::Min($MemoryGB, $fitsGB)
+    if ($MemoryGB -lt 8) {
+        Write-IWWarn "only $($memory.FreeGB) GB free: the VM gets $MemoryGB GB instead of 8. It runs, but intrusion prevention has less room; close programs and raise it later with Set-VMMemory while the VM is off."
+    }
+}
+Write-IWOk "memory: $($memory.FreeGB) GB free of $($memory.TotalGB) GB, $MemoryGB GB for the VM (fixed)"
 $drive = (Split-Path -Qualifier $VmPath).TrimEnd(':')
 $freeGB = [math]::Round((Get-PSDrive -Name $drive).Free / 1GB, 1)
 if ($freeGB -lt 20) { throw "Only $freeGB GB free on ${drive}:; Indywall needs about 20 GB (its $DiskGB GB disk grows as needed)." }
@@ -105,7 +126,15 @@ Write-IWOk "created: Generation 1, $Cpu CPUs, $MemoryGB GB, $DiskGB GB disk ($di
 
 # -- 4. Install -------------------------------------------------------------
 Write-IWStep 'Indywall installer'
-Start-VM -Name $VmName
+try {
+    Start-VM -Name $VmName -ErrorAction Stop
+} catch {
+    # nothing is installed yet: remove the VM and its empty disk so a rerun starts clean
+    Remove-VM -Name $VmName -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $disk -Force -ErrorAction SilentlyContinue
+    $free = (Get-IWHostMemory).FreeGB
+    throw "Could not start $VmName with $MemoryGB GB ($free GB free now): $($_.Exception.Message) The VM was removed; close programs or pass a lower -MemoryGB, then run this again."
+}
 Start-Process vmconnect.exe -ArgumentList 'localhost', $VmName -ErrorAction SilentlyContinue
 Write-IWAction 'In the VM window that just opened' @(
     'Wait for the login prompt (a few minutes), then log in as "installer" with password "indywall".',
