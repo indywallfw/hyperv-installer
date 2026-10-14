@@ -269,10 +269,28 @@ function Set-IWHostLanDhcp {
     return $alias
 }
 
+<#
+.SYNOPSIS
+  The host's usable address on the LAN switch: one from Indywall's DHCP
+  or the fixed fallback, not a 169.254 self-assigned one.
+#>
 function Get-IWHostLanAddress {
     param([Parameter(Mandatory)][string]$SwitchName)
     Get-NetIPAddress -InterfaceAlias "vEthernet ($SwitchName)" -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-        Where-Object { $_.PrefixOrigin -eq 'Dhcp' } | Select-Object -First 1 -ExpandProperty IPAddress
+        Where-Object { $_.PrefixOrigin -in 'Dhcp', 'Manual' -and $_.AddressState -eq 'Preferred' } |
+        Select-Object -First 1 -ExpandProperty IPAddress
+}
+
+<#
+.SYNOPSIS
+  Gives the host a fixed LAN address when Indywall's DHCP does not answer,
+  without a gateway so this computer's internet stays on its own network.
+#>
+function Set-IWHostLanStatic {
+    param([Parameter(Mandatory)][string]$SwitchName, [Parameter(Mandatory)][string]$Address)
+    $alias = "vEthernet ($SwitchName)"
+    New-NetIPAddress -InterfaceAlias $alias -IPAddress $Address -PrefixLength 24 -ErrorAction Stop | Out-Null
+    return $alias
 }
 
 # -- VM ---------------------------------------------------------------------
@@ -324,4 +342,4 @@ function New-IWFirewallVm {
 Export-ModuleMember -Function Initialize-IWLog, Write-IWLog, Write-IWStep, Write-IWInfo, Write-IWOk,
     Write-IWWarn, Write-IWAction, Test-IWElevated, Get-IWHostMemory, Wait-IWCondition, Test-IWTcpPort, Test-IWIsoChecksum,
     Get-IWWanCandidates, Resolve-IWWanAdapter, New-IWSwitch, Disable-IWAdapterVmq, Set-IWHostLanDhcp,
-    Get-IWHostLanAddress, New-IWFirewallVm
+    Get-IWHostLanAddress, Set-IWHostLanStatic, New-IWFirewallVm

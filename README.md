@@ -61,7 +61,15 @@ What it does
 5. **Waits** until the installer has rebooted into the installed system,
    then ejects the ISO.
 6. **Checks** that this computer got a LAN address and that the web GUI
-   answers on `https://192.168.1.1`.
+   answers on `https://192.168.1.1`. If Indywall's DHCP does not answer
+   within 5 minutes, this computer's LAN adapter gets the fixed address
+   `192.168.1.250` (no gateway) so the GUI is still reachable; the script
+   prints how to switch back to DHCP once it is enabled on LAN.
+
+If your current network already has a device at `192.168.1.1` (often the
+ISP's modem), the script warns about it: until this computer has an
+address on the LAN switch, `https://192.168.1.1` reaches that device, not
+Indywall. Change Indywall's LAN subnet after installing to keep them apart.
 
 Options
 -------
