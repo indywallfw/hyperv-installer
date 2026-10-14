@@ -104,6 +104,11 @@ if ($clash) {
     throw "This computer already has $($clash[0].IPAddress) on '$($clash[0].InterfaceAlias)', in Indywall's LAN range ${lanPrefix}0/24. Use a computer on another network, or change Indywall's LAN address after installing from a computer on the LAN switch."
 }
 Write-IWOk "no other network here uses ${lanPrefix}0/24"
+# a device upstream (often the ISP's modem) at Indywall's LAN address
+# answers in its place until this computer has an address on the LAN switch
+if ((Test-IWTcpPort -ComputerName $LanAddress -Port 443 -TimeoutMs 1500) -or (Test-IWTcpPort -ComputerName $LanAddress -Port 80 -TimeoutMs 1500)) {
+    Write-IWWarn "something on your current network already answers at $LanAddress (often the ISP's modem). Indywall's GUI is reached through the LAN switch; change Indywall's LAN subnet once installed to avoid confusing the two."
+}
 
 # -- 2. Switches ------------------------------------------------------------
 Write-IWStep 'Virtual switches'
@@ -157,6 +162,19 @@ Write-IWOk 'installed; ISO ejected, the VM starts from its disk'
 
 # -- 5. First boot ----------------------------------------------------------
 Write-IWStep 'First boot'
+# without an address on the LAN switch, requests for the GUI leave over
+# this computer's own network, so get one first: from Indywall's DHCP, or
+# a fixed one when that does not answer
+$staticLan = $false
+$leased = Wait-IWCondition -TimeoutSec 300 -PollSec 10 -What "an address from Indywall's DHCP" -Condition {
+    Get-IWHostLanAddress -SwitchName $LanSwitch
+}
+if (-not $leased) {
+    $fallback = $lanPrefix + '250'
+    $alias = Set-IWHostLanStatic -SwitchName $LanSwitch -Address $fallback
+    $staticLan = $true
+    Write-IWWarn "Indywall's DHCP did not answer within 5 minutes; '$alias' uses the fixed address $fallback instead"
+}
 $up = Wait-IWCondition -TimeoutSec 900 -PollSec 10 -What "the web GUI on https://$LanAddress" -Condition {
     (Get-IWHostLanAddress -SwitchName $LanSwitch) -and (Test-IWTcpPort -ComputerName $LanAddress -Port 443)
 }
@@ -176,6 +194,11 @@ Write-Host '  Indywall is running.' -ForegroundColor Green
 Write-Host "    Web GUI:   https://$LanAddress   (user root, the password you set)" -ForegroundColor White
 Write-Host '    The first boot keeps setting up intrusion prevention, CrowdSec, the threat feeds and DNS filtering' -ForegroundColor Gray
 Write-Host '    in the background once WAN has internet; the dashboard shows their state.' -ForegroundColor Gray
+if ($staticLan) {
+    Write-Host "    This computer has the fixed LAN address $hostIp because Indywall's DHCP did not answer." -ForegroundColor Yellow
+    Write-Host '    Enable the DHCP server on LAN in the GUI, then switch this computer back to DHCP with:' -ForegroundColor Yellow
+    Write-Host "      Remove-NetIPAddress -InterfaceAlias 'vEthernet ($LanSwitch)' -IPAddress $hostIp -Confirm:`$false; Set-NetIPInterface -InterfaceAlias 'vEthernet ($LanSwitch)' -Dhcp Enabled" -ForegroundColor Yellow
+}
 if (-not $ShareWanWithHost) {
     Write-Host '    This computer now reaches the internet only through Indywall (set its gateway/DNS to the LAN).' -ForegroundColor Gray
 }
