@@ -83,9 +83,13 @@ Removing it
 -----------
 
 ```powershell
-.\Uninstall-Indywall.ps1                  # VM only; disk and switches stay
-.\Uninstall-Indywall.ps1 -RemoveDisk -RemoveSwitches
+.\Uninstall-Indywall.ps1                  # asks whether to delete the disk; switches stay
+.\Uninstall-Indywall.ps1 -RemoveDisk -RemoveSwitches   # everything, no question
 ```
+
+Delete the disk for a clean reinstall: a disk left behind is reused by the
+next install with the same `-VmName`, which then starts the old system
+instead of the installer. `-RemoveDisk:$false` keeps it without asking.
 
 Requirements
 ------------
