@@ -44,7 +44,8 @@ What it does
 
 1. **Checks** the host: elevated session, Hyper-V, the ISO against the
    `.sha256` next to it, memory, disk space, and that no network of this
-   computer already uses `192.168.1.0/24` (Indywall's LAN).
+   computer already uses `192.168.1.0/24` (Indywall's LAN). Memory is
+   checked against what is free now, not what is installed.
 2. **Switches**: `Indywall-WAN` (External, on the physical adapter that
    connects to the internet; you are asked which unless `-WanAdapter` is
    given) and `Indywall-LAN` (Internal). VMQ is turned off on the physical
@@ -70,7 +71,7 @@ Options
 | `-IsoPath` | (required) | Indywall ISO |
 | `-VmName` | `Indywall` | |
 | `-VmPath` | Hyper-V default | folder for the VM and its disk |
-| `-Cpu`, `-MemoryGB`, `-DiskGB` | 4, 8, 64 | memory is fixed; the disk grows as needed |
+| `-Cpu`, `-MemoryGB`, `-DiskGB` | 4, 8, 64 | memory is fixed and must be free when the VM starts: without `-MemoryGB` the VM gets 8 GB, or less (down to 4) when less is free; the disk grows as needed |
 | `-WanAdapter` | asked | physical adapter for the WAN switch |
 | `-ShareWanWithHost` | `$true` | `$false` gives the adapter to the firewall alone; this computer then reaches the internet only through Indywall's LAN |
 | `-WanSwitch`, `-LanSwitch` | `Indywall-WAN`, `Indywall-LAN` | existing switches of that name and type are reused |
