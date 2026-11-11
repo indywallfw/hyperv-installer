@@ -9,15 +9,15 @@
   "installer"); the script waits for the installed system, ejects the ISO
   and checks that the web GUI answers on the LAN.
 
-  Indywall assigns its first network adapter to LAN (192.168.1.1/24, with
+  Indywall assigns its first network adapter to LAN (10.23.5.1/24, with
   a DHCP server) and the second to WAN (DHCP from your network); the VM is
   wired in that order and this computer gets a LAN address by DHCP.
 
 .EXAMPLE
-  .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.6-dvd-amd64.iso
+  .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.13.1-dvd-amd64.iso
 
 .EXAMPLE
-  .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.6-dvd-amd64.iso -WanAdapter Ethernet -MemoryGB 16
+  .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.13.1-dvd-amd64.iso -WanAdapter Ethernet -MemoryGB 16
 
 .NOTES
   Without -MemoryGB the VM gets 8 GB, or less (down to 4 GB) when this
@@ -37,7 +37,7 @@ param(
     # $false hands the WAN adapter to the firewall alone: this computer then
     # reaches the internet only through Indywall's LAN
     [bool]$ShareWanWithHost = $true,
-    [string]$LanAddress = '192.168.1.1',
+    [string]$LanAddress = '10.23.5.1',
     [ValidateRange(10, 240)][int]$InstallTimeoutMin = 60,
     [switch]$NonInteractive
 )
@@ -95,8 +95,8 @@ $freeGB = [math]::Round((Get-PSDrive -Name $drive).Free / 1GB, 1)
 if ($freeGB -lt 20) { throw "Only $freeGB GB free on ${drive}:; Indywall needs about 20 GB (its $DiskGB GB disk grows as needed)." }
 Write-IWOk "disk: $freeGB GB free on ${drive}:"
 
-# Indywall's LAN is 192.168.1.0/24; a network this computer already uses
-# with that range would make the firewall unreachable from here
+# Indywall's LAN is 10.23.5.0/24 by default; a network this computer
+# already uses with that range would make the firewall unreachable from here
 $lanPrefix = ($LanAddress -replace '\.\d+$', '.')
 $clash = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress.StartsWith($lanPrefix) -and $_.InterfaceAlias -ne "vEthernet ($LanSwitch)" }
@@ -104,10 +104,10 @@ if ($clash) {
     throw "This computer already has $($clash[0].IPAddress) on '$($clash[0].InterfaceAlias)', in Indywall's LAN range ${lanPrefix}0/24. Use a computer on another network, or change Indywall's LAN address after installing from a computer on the LAN switch."
 }
 Write-IWOk "no other network here uses ${lanPrefix}0/24"
-# a device upstream (often the ISP's modem) at Indywall's LAN address
+# a device on the current network at Indywall's LAN address
 # answers in its place until this computer has an address on the LAN switch
 if ((Test-IWTcpPort -ComputerName $LanAddress -Port 443 -TimeoutMs 1500) -or (Test-IWTcpPort -ComputerName $LanAddress -Port 80 -TimeoutMs 1500)) {
-    Write-IWWarn "something on your current network already answers at $LanAddress (often the ISP's modem). Indywall's GUI is reached through the LAN switch; change Indywall's LAN subnet once installed to avoid confusing the two."
+    Write-IWWarn "something on your current network already answers at $LanAddress. Indywall's GUI is reached through the LAN switch; change Indywall's LAN subnet once installed to avoid confusing the two."
 }
 
 # -- 2. Switches ------------------------------------------------------------
@@ -182,7 +182,7 @@ $hostIp = Get-IWHostLanAddress -SwitchName $LanSwitch
 if (-not $up) {
     Write-IWWarn "the web GUI did not answer within 15 minutes (this computer's LAN address: $hostIp)"
     Write-IWAction 'Check in the VM console' @(
-        'Log in as root. The console menu shows LAN and WAN addresses: LAN should be 192.168.1.1 on hn0, WAN an address from your network on hn1.',
+        "Log in as root. The console menu shows LAN and WAN addresses: LAN should be $LanAddress on hn0, WAN an address from your network on hn1.",
         'If the interfaces are swapped, use option 1 (Assign interfaces): LAN = hn0, WAN = hn1.'
     )
     exit 1
