@@ -57,7 +57,9 @@ What it does
    from disk first.
 4. **Starts** the VM and opens its console. Log in as `installer`
    (password `indywall`) and follow the installer; it requires a root
-   password of at least 8 characters before it completes.
+   password of at least 8 characters before it completes. The `installer`
+   account exists only on the install media: the installed system has no
+   such account, so log in there as `root` with the password you set.
 5. **Waits** until the installer has rebooted into the installed system,
    then ejects the ISO.
 6. **Checks** that this computer got a LAN address and that the web GUI
@@ -84,6 +86,7 @@ Options
 | `-ShareWanWithHost` | `$true` | `$false` gives the adapter to the firewall alone; this computer then reaches the internet only through Indywall's LAN |
 | `-LanAddress` | `10.23.5.1` | Indywall's LAN address (the installation default since 1.0.11), used for the checks above |
 | `-WanSwitch`, `-LanSwitch` | `Indywall-WAN`, `Indywall-LAN` | existing switches of that name and type are reused |
+| `-LanAddress` | `10.23.5.1` | Indywall's LAN address (a /24), used for the subnet check, the fallback host address (`.250`) and the GUI check; set it only if you changed Indywall's LAN default |
 | `-InstallTimeoutMin` | 60 | how long to wait for the installer |
 
 A log of each run is written to `logs\`.
