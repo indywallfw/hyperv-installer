@@ -95,8 +95,8 @@ $freeGB = [math]::Round((Get-PSDrive -Name $drive).Free / 1GB, 1)
 if ($freeGB -lt 20) { throw "Only $freeGB GB free on ${drive}:; Indywall needs about 20 GB (its $DiskGB GB disk grows as needed)." }
 Write-IWOk "disk: $freeGB GB free on ${drive}:"
 
-# Indywall's LAN is 10.23.5.0/24 by default; a network this computer already uses
-# with that range would make the firewall unreachable from here
+# Indywall's LAN is 10.23.5.0/24 by default; a network this computer
+# already uses with that range would make the firewall unreachable from here
 $lanPrefix = ($LanAddress -replace '\.\d+$', '.')
 $clash = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress.StartsWith($lanPrefix) -and $_.InterfaceAlias -ne "vEthernet ($LanSwitch)" }
@@ -104,7 +104,7 @@ if ($clash) {
     throw "This computer already has $($clash[0].IPAddress) on '$($clash[0].InterfaceAlias)', in Indywall's LAN range ${lanPrefix}0/24. Use a computer on another network, or change Indywall's LAN address after installing from a computer on the LAN switch."
 }
 Write-IWOk "no other network here uses ${lanPrefix}0/24"
-# a device upstream at Indywall's LAN address
+# a device on the current network at Indywall's LAN address
 # answers in its place until this computer has an address on the LAN switch
 if ((Test-IWTcpPort -ComputerName $LanAddress -Port 443 -TimeoutMs 1500) -or (Test-IWTcpPort -ComputerName $LanAddress -Port 80 -TimeoutMs 1500)) {
     Write-IWWarn "something on your current network already answers at $LanAddress. Indywall's GUI is reached through the LAN switch; change Indywall's LAN subnet once installed to avoid confusing the two."

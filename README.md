@@ -65,15 +65,13 @@ What it does
 6. **Checks** that this computer got a LAN address and that the web GUI
    answers on `https://10.23.5.1`. If Indywall's DHCP does not answer
    within 5 minutes, this computer's LAN adapter gets the fixed address
-   `10.23.5.250` (no gateway, outside the DHCP pool
-   `10.23.5.100`-`10.23.5.199`) so the GUI is still reachable; the script
+   `10.23.5.250` (no gateway) so the GUI is still reachable; the script
    prints how to switch back to DHCP once it is enabled on LAN.
 
-If a device on your current network already answers at Indywall's LAN
-address (`10.23.5.1`, or `-LanAddress`), the script warns about it: until
-this computer has an address on the LAN switch, `https://10.23.5.1`
-reaches that device, not Indywall. Change Indywall's LAN subnet after
-installing to keep them apart.
+If your current network already has a device at `10.23.5.1`, the script
+warns about it: until this computer has an address on the LAN switch,
+`https://10.23.5.1` reaches that device, not Indywall. Change Indywall's
+LAN subnet after installing to keep them apart.
 
 Options
 -------
@@ -86,6 +84,7 @@ Options
 | `-Cpu`, `-MemoryGB`, `-DiskGB` | 4, 8, 64 | memory is fixed and must be free when the VM starts: without `-MemoryGB` the VM gets 8 GB, or less (down to 4) when less is free; the disk grows as needed |
 | `-WanAdapter` | asked | physical adapter for the WAN switch |
 | `-ShareWanWithHost` | `$true` | `$false` gives the adapter to the firewall alone; this computer then reaches the internet only through Indywall's LAN |
+| `-LanAddress` | `10.23.5.1` | Indywall's LAN address (the installation default since 1.0.11), used for the checks above |
 | `-WanSwitch`, `-LanSwitch` | `Indywall-WAN`, `Indywall-LAN` | existing switches of that name and type are reused |
 | `-LanAddress` | `10.23.5.1` | Indywall's LAN address (a /24), used for the subnet check, the fallback host address (`.250`) and the GUI check; set it only if you changed Indywall's LAN default |
 | `-InstallTimeoutMin` | 60 | how long to wait for the installer |
