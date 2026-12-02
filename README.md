@@ -60,13 +60,27 @@ What it does
    password of at least 8 characters before it completes. The `installer`
    account exists only on the install media: the installed system has no
    such account, so log in there as `root` with the password you set.
+
+   The install media keeps its LAN on a random `169.254.x.y` address and
+   serves no DHCP. After the root password the installer checks the LAN
+   address (`10.23.5.1`) on the LAN switch and takes it for the installed
+   system; only when another device already has it (another firewall on
+   the same switch, for example) does it ask for a different one. "LAN
+   Address" in the installer's menu changes it at any time. (Images
+   before 1.0.17 hold `10.23.5.1` on the install media itself and do not
+   check it; the script finds the GUI with either.)
 5. **Waits** until the installer has rebooted into the installed system,
    then ejects the ISO.
-6. **Checks** that this computer got a LAN address and that the web GUI
-   answers on `https://10.23.5.1`. If Indywall's DHCP does not answer
+6. **Checks** that this computer got a LAN address and finds the web
+   GUI on the address the installer gave, whichever it was: a lease from
+   before the install is dropped first, the address comes from the new
+   lease (Indywall's DHCP server is its LAN address), and it must belong
+   to this VM's LAN adapter (its MAC address), so another firewall on the
+   same switch is not taken for it. If Indywall's DHCP does not answer
    within 5 minutes, this computer's LAN adapter gets the fixed address
-   `10.23.5.250` (no gateway) so the GUI is still reachable; the script
-   prints how to switch back to DHCP once it is enabled on LAN.
+   `.250` in the LAN network (`10.23.5.250`, no gateway) so the GUI is
+   still reachable; the script prints how to switch back to DHCP once it
+   is enabled on LAN.
 
 If your current network already has a device at `10.23.5.1`, the script
 warns about it: until this computer has an address on the LAN switch,
@@ -84,12 +98,22 @@ Options
 | `-Cpu`, `-MemoryGB`, `-DiskGB` | 4, 8, 64 | memory is fixed and must be free when the VM starts: without `-MemoryGB` the VM gets 8 GB, or less (down to 4) when less is free; the disk grows as needed |
 | `-WanAdapter` | asked | physical adapter for the WAN switch |
 | `-ShareWanWithHost` | `$true` | `$false` gives the adapter to the firewall alone; this computer then reaches the internet only through Indywall's LAN |
-| `-LanAddress` | `10.23.5.1` | Indywall's LAN address (the installation default since 1.0.11), used for the checks above |
 | `-WanSwitch`, `-LanSwitch` | `Indywall-WAN`, `Indywall-LAN` | existing switches of that name and type are reused |
-| `-LanAddress` | `10.23.5.1` | Indywall's LAN address (a /24), used for the subnet check, the fallback host address (`.250`) and the GUI check; set it only if you changed Indywall's LAN default |
+| `-LanAddress`, `-LanPrefix` | `10.23.5.1`, 24 | the LAN address you will give Indywall: used for the network check before the install and the fixed fallback address. Another value is shown as what to enter at "LAN Address" in the installer. The address the installer actually gave is found after the install either way |
 | `-InstallTimeoutMin` | 60 | how long to wait for the installer |
 
 A log of each run is written to `logs\`.
+
+Tests
+-----
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tests\Test-Indywall.ps1
+```
+
+Checks the LAN address helpers and how the firewall's address is picked
+after the install (no Hyper-V or elevation needed). Run it before every
+change; a whole install on a Hyper-V host is the release check.
 
 Removing it
 -----------

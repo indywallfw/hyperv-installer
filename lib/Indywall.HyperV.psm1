@@ -287,10 +287,172 @@ function Get-IWHostLanAddress {
   without a gateway so this computer's internet stays on its own network.
 #>
 function Set-IWHostLanStatic {
-    param([Parameter(Mandatory)][string]$SwitchName, [Parameter(Mandatory)][string]$Address)
+    param([Parameter(Mandatory)][string]$SwitchName, [Parameter(Mandatory)][string]$Address, [int]$PrefixLength = 24)
     $alias = "vEthernet ($SwitchName)"
-    New-NetIPAddress -InterfaceAlias $alias -IPAddress $Address -PrefixLength 24 -ErrorAction Stop | Out-Null
+    New-NetIPAddress -InterfaceAlias $alias -IPAddress $Address -PrefixLength $PrefixLength -ErrorAction Stop | Out-Null
     return $alias
+}
+
+<#
+.SYNOPSIS
+  Drops the host's DHCP lease on the LAN switch. A lease from before the
+  install (an earlier Indywall, another firewall on the same switch) would
+  otherwise stay until it expires, while the new firewall may be on
+  another network: its installer can change the LAN address.
+#>
+function Reset-IWHostLanLease {
+    param([Parameter(Mandatory)][string]$SwitchName)
+    $alias = "vEthernet ($SwitchName)"
+    $leased = Get-NetIPAddress -InterfaceAlias $alias -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.PrefixOrigin -eq 'Dhcp' }
+    if ($leased) { & ipconfig.exe /release "$alias" | Out-Null }
+    return [bool]$leased
+}
+
+<#
+.SYNOPSIS
+  Asks for a DHCP lease on the LAN switch without waiting for it (ipconfig
+  /renew blocks for a minute when nobody answers).
+#>
+function Request-IWHostLanLease {
+    param([Parameter(Mandatory)][string]$SwitchName)
+    Start-Process -FilePath ipconfig.exe -ArgumentList '/renew', "`"vEthernet ($SwitchName)`"" -WindowStyle Hidden
+}
+
+# -- LAN address ------------------------------------------------------------
+
+<#
+.SYNOPSIS
+  An IPv4 address as a number, $null when it is not one.
+#>
+function ConvertTo-IWIPv4Number {
+    param([string]$Address)
+    if ($Address -notmatch '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$') { return $null }
+    $n = [int64]0
+    foreach ($i in 1..4) {
+        $octet = [int64]$Matches[$i]
+        if ($octet -gt 255) { return $null }
+        $n = $n * 256 + $octet
+    }
+    return $n
+}
+
+<#
+.SYNOPSIS
+  Whether two IPv4 addresses are in the same network of that prefix length.
+#>
+function Test-IWSameNetwork {
+    param([string]$Address, [string]$Other, [ValidateRange(0, 32)][int]$PrefixLength = 24)
+    $a = ConvertTo-IWIPv4Number $Address
+    $b = ConvertTo-IWIPv4Number $Other
+    if ($null -eq $a -or $null -eq $b) { return $false }
+    $size = [math]::Pow(2, 32 - $PrefixLength)
+    return [math]::Floor($a / $size) -eq [math]::Floor($b / $size)
+}
+
+<#
+.SYNOPSIS
+  Whether an address can be a firewall's LAN address: unicast IPv4, not
+  loopback or link-local (169.254, what the install media uses), and not
+  the network or broadcast address of its /<PrefixLength>. The installer
+  accepts prefix lengths 8 to 24.
+#>
+function Test-IWLanAddress {
+    param([string]$Address, [ValidateRange(8, 24)][int]$PrefixLength = 24)
+    $n = ConvertTo-IWIPv4Number $Address
+    if ($null -eq $n) { return $false }
+    $first = [math]::Floor($n / 16777216)
+    if ($first -lt 1 -or $first -gt 223 -or $first -eq 127) { return $false }
+    if (Test-IWSameNetwork $Address '169.254.0.0' 16) { return $false }
+    $hostPart = $n % [math]::Pow(2, 32 - $PrefixLength)
+    return $hostPart -ne 0 -and $hostPart -ne ([math]::Pow(2, 32 - $PrefixLength) - 1)
+}
+
+<#
+.SYNOPSIS
+  A MAC address as Windows shows it in the neighbour table (00-15-5D-38-01-18);
+  Hyper-V reports 00155D380118.
+#>
+function ConvertTo-IWMac {
+    param([string]$Mac)
+    $hex = ($Mac -replace '[^0-9A-Fa-f]', '').ToUpper()
+    if ($hex.Length -ne 12) { return '' }
+    return (($hex -split '(..)' | Where-Object { $_ }) -join '-')
+}
+
+<#
+.SYNOPSIS
+  The firewall's LAN address among the candidates: the first usable
+  address whose web GUI answers and that belongs to this VM. Another
+  firewall on the same LAN switch (its own MAC address in the neighbour
+  table) is never taken for it.
+.PARAMETER Answers
+  { param($Address) } true when the GUI answers there.
+.PARAMETER NeighborMac
+  { param($Address) } the MAC address the host has for it, '' when none.
+#>
+function Select-IWFirewallLanAddress {
+    param(
+        [string[]]$Candidates,
+        [string]$VmMac,
+        [Parameter(Mandatory)][scriptblock]$Answers,
+        [Parameter(Mandatory)][scriptblock]$NeighborMac
+    )
+    $own = ConvertTo-IWMac $VmMac
+    foreach ($address in ($Candidates | Where-Object { Test-IWLanAddress $_ 8 } | Select-Object -Unique)) {
+        if (-not (& $Answers $address)) { continue }
+        $seen = ConvertTo-IWMac (& $NeighborMac $address)
+        if ($own -and $seen -and $seen -ne $own) { continue }
+        return $address
+    }
+    return $null
+}
+
+<#
+.SYNOPSIS
+  The MAC address of the VM's adapter on the LAN switch.
+#>
+function Get-IWVmLanMac {
+    param([Parameter(Mandatory)][string]$VmName, [Parameter(Mandatory)][string]$SwitchName)
+    Get-VMNetworkAdapter -VMName $VmName -ErrorAction SilentlyContinue |
+        Where-Object { $_.SwitchName -eq $SwitchName } | Select-Object -First 1 -ExpandProperty MacAddress
+}
+
+<#
+.SYNOPSIS
+  Where this VM's firewall may have its LAN address: the DHCP server and
+  gateway of the host's lease on the LAN switch (Indywall's DHCP hands out
+  its own LAN address for both), the addresses Hyper-V reports for the
+  VM's LAN adapter, and the expected address last.
+#>
+function Get-IWFirewallLanCandidates {
+    param([Parameter(Mandatory)][string]$VmName, [Parameter(Mandatory)][string]$SwitchName, [string]$Expected)
+    $candidates = @()
+    $adapter = Get-NetAdapter -Name "vEthernet ($SwitchName)" -ErrorAction SilentlyContinue
+    if ($adapter) {
+        $config = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($adapter.ifIndex)" -ErrorAction SilentlyContinue
+        if ($config) { $candidates += @($config.DHCPServer) + @($config.DefaultIPGateway) }
+    }
+    $candidates += @(Get-VMNetworkAdapter -VMName $VmName -ErrorAction SilentlyContinue |
+        Where-Object { $_.SwitchName -eq $SwitchName } | ForEach-Object { $_.IPAddresses })
+    if ($Expected) { $candidates += $Expected }
+    return @($candidates | Where-Object { $_ } | Select-Object -Unique)
+}
+
+<#
+.SYNOPSIS
+  This VM's LAN address once its web GUI answers there, $null until then.
+#>
+function Find-IWFirewallLanAddress {
+    param([Parameter(Mandatory)][string]$VmName, [Parameter(Mandatory)][string]$SwitchName, [string]$Expected)
+    $alias = "vEthernet ($SwitchName)"
+    Select-IWFirewallLanAddress -Candidates (Get-IWFirewallLanCandidates -VmName $VmName -SwitchName $SwitchName -Expected $Expected) `
+        -VmMac (Get-IWVmLanMac -VmName $VmName -SwitchName $SwitchName) `
+        -Answers { param($a) Test-IWTcpPort -ComputerName $a -Port 443 } `
+        -NeighborMac { param($a)
+            Get-NetNeighbor -InterfaceAlias $alias -IPAddress $a -ErrorAction SilentlyContinue |
+                Where-Object { $_.State -notin 'Unreachable', 'Incomplete' } |
+                Select-Object -First 1 -ExpandProperty LinkLayerAddress }
 }
 
 # -- VM ---------------------------------------------------------------------
@@ -342,4 +504,6 @@ function New-IWFirewallVm {
 Export-ModuleMember -Function Initialize-IWLog, Write-IWLog, Write-IWStep, Write-IWInfo, Write-IWOk,
     Write-IWWarn, Write-IWAction, Test-IWElevated, Get-IWHostMemory, Wait-IWCondition, Test-IWTcpPort, Test-IWIsoChecksum,
     Get-IWWanCandidates, Resolve-IWWanAdapter, New-IWSwitch, Disable-IWAdapterVmq, Set-IWHostLanDhcp,
-    Get-IWHostLanAddress, Set-IWHostLanStatic, New-IWFirewallVm
+    Get-IWHostLanAddress, Set-IWHostLanStatic, Reset-IWHostLanLease, Request-IWHostLanLease,
+    ConvertTo-IWIPv4Number, Test-IWSameNetwork, Test-IWLanAddress, ConvertTo-IWMac, Select-IWFirewallLanAddress,
+    Get-IWVmLanMac, Get-IWFirewallLanCandidates, Find-IWFirewallLanAddress, New-IWFirewallVm
