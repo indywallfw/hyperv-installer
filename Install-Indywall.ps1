@@ -13,6 +13,12 @@
   a DHCP server) and the second to WAN (DHCP from your network); the VM is
   wired in that order and this computer gets a LAN address by DHCP.
 
+  The install media stays off that address (its LAN is on a random
+  169.254.x.y address): the installer checks the LAN address on the LAN
+  switch and gives it to the installed system, or asks for another one
+  when a device already has it. The script finds the address the
+  firewall got after the install, whichever it is.
+
 .EXAMPLE
   .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.13.1-dvd-amd64.iso
 
@@ -37,7 +43,10 @@ param(
     # $false hands the WAN adapter to the firewall alone: this computer then
     # reaches the internet only through Indywall's LAN
     [bool]$ShareWanWithHost = $true,
+    # the LAN address you expect; the one the installer gave is found
+    # after the install either way
     [string]$LanAddress = '10.23.5.1',
+    [ValidateRange(8, 24)][int]$LanPrefix = 24,
     [ValidateRange(10, 240)][int]$InstallTimeoutMin = 60,
     [switch]$NonInteractive
 )
@@ -97,13 +106,16 @@ Write-IWOk "disk: $freeGB GB free on ${drive}:"
 
 # Indywall's LAN is 10.23.5.0/24 by default; a network this computer
 # already uses with that range would make the firewall unreachable from here
-$lanPrefix = ($LanAddress -replace '\.\d+$', '.')
-$clash = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-    Where-Object { $_.IPAddress.StartsWith($lanPrefix) -and $_.InterfaceAlias -ne "vEthernet ($LanSwitch)" }
-if ($clash) {
-    throw "This computer already has $($clash[0].IPAddress) on '$($clash[0].InterfaceAlias)', in Indywall's LAN range ${lanPrefix}0/24. Use a computer on another network, or change Indywall's LAN address after installing from a computer on the LAN switch."
+if (-not (Test-IWLanAddress $LanAddress $LanPrefix)) {
+    throw "-LanAddress $LanAddress/$LanPrefix cannot be a LAN address (unicast IPv4, not 169.254.x.y, not the network or broadcast address)."
 }
-Write-IWOk "no other network here uses ${lanPrefix}0/24"
+$lanNet = "$LanAddress/$LanPrefix"
+$clash = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.InterfaceAlias -ne "vEthernet ($LanSwitch)" -and (Test-IWSameNetwork $_.IPAddress $LanAddress $LanPrefix) }
+if ($clash) {
+    throw "This computer already has $($clash[0].IPAddress) on '$($clash[0].InterfaceAlias)', in Indywall's LAN network $lanNet. Use a computer on another network, or pass another -LanAddress (and -LanPrefix) and enter the same address at ""LAN Address"" in the installer."
+}
+Write-IWOk "no other network here overlaps $lanNet"
 # a device on the current network at Indywall's LAN address
 # answers in its place until this computer has an address on the LAN switch
 if ((Test-IWTcpPort -ComputerName $LanAddress -Port 443 -TimeoutMs 1500) -or (Test-IWTcpPort -ComputerName $LanAddress -Port 80 -TimeoutMs 1500)) {
@@ -144,6 +156,11 @@ Start-Process vmconnect.exe -ArgumentList 'localhost', $VmName -ErrorAction Sile
 Write-IWAction 'In the VM window that just opened' @(
     'Wait for the login prompt (a few minutes), then log in as "installer" with password "indywall".',
     'Follow the installer. At "Final Configuration" set the root password (required; at least 8 characters), optionally the host name, GeoIP key and license key, then "Complete Install" and "Reboot now".',
+    $(if ($LanAddress -eq '10.23.5.1' -and $LanPrefix -eq 24) {
+        'After the root password the installer checks the LAN address 10.23.5.1 on the LAN switch and takes it. Only when another device has it does it ask for a different one; "LAN Address" in the menu changes it at any time.'
+    } else {
+        "At ""LAN Address"" in the menu enter $LanAddress with prefix length $LanPrefix (the installer checks that no other device has it)."
+    }),
     'Leave this window open: it continues once Indywall has started from its disk.'
 )
 
@@ -164,30 +181,46 @@ Write-IWOk 'installed; ISO ejected, the VM starts from its disk'
 Write-IWStep 'First boot'
 # without an address on the LAN switch, requests for the GUI leave over
 # this computer's own network, so get one first: from Indywall's DHCP, or
-# a fixed one when that does not answer
+# a fixed one when that does not answer. A lease from before the install
+# may be from another network (an earlier firewall, or this one's
+# installer gave it another address), so it is dropped first.
+if (Reset-IWHostLanLease -SwitchName $LanSwitch) { Write-IWInfo 'dropped the LAN lease from before the install' }
 $staticLan = $false
+$script:polls = 0
 $leased = Wait-IWCondition -TimeoutSec 300 -PollSec 10 -What "an address from Indywall's DHCP" -Condition {
+    if (($script:polls++ % 3) -eq 0) { Request-IWHostLanLease -SwitchName $LanSwitch }
     Get-IWHostLanAddress -SwitchName $LanSwitch
 }
 if (-not $leased) {
-    $fallback = $lanPrefix + '250'
-    $alias = Set-IWHostLanStatic -SwitchName $LanSwitch -Address $fallback
+    # without DHCP the address the installer gave is not known here unless
+    # Hyper-V reports it; otherwise the one expected
+    $known = Get-IWFirewallLanCandidates -VmName $VmName -SwitchName $LanSwitch |
+        Where-Object { Test-IWLanAddress $_ 8 } | Select-Object -First 1
+    $near = if ($known) { $known } else { $LanAddress }
+    $fallback = $near -replace '\.\d+$', '.250'
+    if ($fallback -eq $near) { $fallback = $near -replace '\.\d+$', '.251' }
+    $alias = Set-IWHostLanStatic -SwitchName $LanSwitch -Address $fallback -PrefixLength $LanPrefix
     $staticLan = $true
-    Write-IWWarn "Indywall's DHCP did not answer within 5 minutes; '$alias' uses the fixed address $fallback instead"
+    Write-IWWarn "Indywall's DHCP did not answer within 5 minutes; '$alias' uses the fixed address $fallback/$LanPrefix instead"
 }
-$up = Wait-IWCondition -TimeoutSec 900 -PollSec 10 -What "the web GUI on https://$LanAddress" -Condition {
-    (Get-IWHostLanAddress -SwitchName $LanSwitch) -and (Test-IWTcpPort -ComputerName $LanAddress -Port 443)
+$script:fwLan = $null
+$up = Wait-IWCondition -TimeoutSec 900 -PollSec 10 -What "the web GUI on Indywall's LAN" -Condition {
+    if (-not (Get-IWHostLanAddress -SwitchName $LanSwitch)) { return $false }
+    $script:fwLan = Find-IWFirewallLanAddress -VmName $VmName -SwitchName $LanSwitch -Expected $LanAddress
+    [bool]$script:fwLan
 }
 $hostIp = Get-IWHostLanAddress -SwitchName $LanSwitch
 if (-not $up) {
     Write-IWWarn "the web GUI did not answer within 15 minutes (this computer's LAN address: $hostIp)"
     Write-IWAction 'Check in the VM console' @(
-        "Log in as root. The console menu shows LAN and WAN addresses: LAN should be $LanAddress on hn0, WAN an address from your network on hn1.",
-        'If the interfaces are swapped, use option 1 (Assign interfaces): LAN = hn0, WAN = hn1.'
+        "Log in as root. The console menu shows LAN and WAN addresses: LAN should be the address the installer showed ($LanAddress unless it was changed) on hn0, WAN an address from your network on hn1.",
+        'If the interfaces are swapped, use option 1 (Assign interfaces): LAN = hn0, WAN = hn1.',
+        "If another firewall on the '$LanSwitch' switch serves DHCP, this computer may have its lease: give each firewall its own LAN switch."
     )
     exit 1
 }
-Write-IWOk "this computer has $hostIp on the Indywall LAN"
+$LanAddress = $script:fwLan
+Write-IWOk "Indywall's LAN address is $LanAddress; this computer has $hostIp on the Indywall LAN"
 
 Write-Host ''
 Write-Host '  Indywall is running.' -ForegroundColor Green
