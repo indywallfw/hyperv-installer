@@ -76,3 +76,6 @@ Assert-Equal '10.23.5.1' (Select-Case @('10.23.5.1') @('10.23.5.1') @{ '10.23.5.
 
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed) { exit 1 }
+# GitHub's PowerShell step exits with $LASTEXITCODE, which a command the tests
+# ran (an install that is meant to fail) may have left at 1
+exit 0
