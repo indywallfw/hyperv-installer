@@ -1,0 +1,29 @@
+# The tests and a build of Indywall-Setup.exe for every pull request and
+# push to main. The EXE is kept as an artifact for testing; it is not signed.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+      - run: .\tests\Test-Indywall.ps1
+      - run: .\tests\Test-Setup.ps1
+      - run: .\Build-Setup.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Indywall-Setup
+          path: dist/Indywall-Setup.exe

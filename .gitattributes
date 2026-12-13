@@ -1,0 +1,3 @@
+# compared byte for byte by the tests and the signature check
+tests/fixtures/* binary
+app/signing-key.pub text eol=lf

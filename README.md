@@ -8,6 +8,48 @@ at first boot. This script prepares Hyper-V and the VM; the Indywall
 installer itself runs in the VM console, where you choose the disk and set
 the root password.
 
+Two ways to use it: `Indywall-Setup.exe`, one file that also downloads the
+image, or the scripts with an ISO you have.
+
+Indywall-Setup.exe
+------------------
+
+Start it on the Hyper-V host (it asks for administrator rights), check the
+choices and press Install. It
+
+1. looks at this computer: Hyper-V (which it can turn on), the network
+   adapters and the VM names in use;
+2. downloads the newest Indywall image from the update server,
+   `https://mirror.indywall.com/images/`. `images/latest` names the image
+   with its size and SHA-256 and has to be signed with the Indywall signing
+   key, whose public half (`app/signing-key.pub`) is in the EXE. An image
+   that does not match is deleted. A download that was cut short goes on
+   where it stopped, and an image that is already there is not downloaded
+   again;
+3. runs `Install-Indywall.ps1`, described below, in a PowerShell window
+   with the choices made. You finish the installation in the VM's console.
+
+An adapter that already belongs to an external switch is used through that
+switch. Images, logs and the scripts are in
+`C:\Program Files\Indywall\Installer`; the images can be deleted once the
+VM is installed.
+
+Build it (nothing to install: it uses the C# compiler in Windows):
+
+```powershell
+.\Build-Setup.ps1 -Version 1.0.0
+```
+
+The result is `dist\Indywall-Setup.exe`. Give it to customers signed
+(`-CertificateThumbprint` of a code signing certificate): Windows shows
+"Unknown publisher" for an unsigned one, and SmartScreen warns when it was
+downloaded. The image it installs comes from tools'
+`indywall/publish-image.sh`, run after each release; the EXE itself does
+not change with releases.
+
+The scripts
+-----------
+
 ```powershell
 .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.13.1-dvd-amd64.iso
 ```
@@ -101,6 +143,7 @@ Options
 | `-WanSwitch`, `-LanSwitch` | `Indywall-WAN`, `Indywall-LAN` | existing switches of that name and type are reused |
 | `-LanAddress`, `-LanPrefix` | `10.23.5.1`, 24 | the LAN address you will give Indywall: used for the network check before the install and the fixed fallback address. Another value is shown as what to enter at "LAN Address" in the installer. The address the installer actually gave is found after the install either way |
 | `-InstallTimeoutMin` | 60 | how long to wait for the installer |
+| `-ResultPath` | none | file that gets the web GUI's address when the install is done (used by Indywall-Setup.exe) |
 
 A log of each run is written to `logs\`.
 
@@ -109,11 +152,15 @@ Tests
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tests\Test-Indywall.ps1
+powershell -ExecutionPolicy Bypass -File .\tests\Test-Setup.ps1
 ```
 
-Checks the LAN address helpers and how the firewall's address is picked
-after the install (no Hyper-V or elevation needed). Run it before every
-change; a whole install on a Hyper-V host is the release check.
+The first checks the LAN address helpers and how the firewall's address is
+picked after the install, the second builds `Indywall-Setup.exe` and checks
+its download, signature and options against a local web server, with
+Hyper-V stubbed out. Neither needs Hyper-V, elevation or the internet. Run
+both before every change (GitHub Actions does for every pull request); a
+whole install on a Hyper-V host is the release check.
 
 Removing it
 -----------

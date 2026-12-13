@@ -48,7 +48,9 @@ param(
     [string]$LanAddress = '10.23.5.1',
     [ValidateRange(8, 24)][int]$LanPrefix = 24,
     [ValidateRange(10, 240)][int]$InstallTimeoutMin = 60,
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    # the web GUI's address is written to this file once the install is done (Indywall-Setup.exe)
+    [string]$ResultPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -237,3 +239,4 @@ if (-not $ShareWanWithHost) {
 }
 Write-Host "    Log: $log" -ForegroundColor DarkGray
 Write-IWLog "done: $VmName, GUI https://$LanAddress, host LAN $hostIp" 'OK'
+if ($ResultPath) { Set-Content -Path $ResultPath -Value "https://$LanAddress" -Encoding Ascii }

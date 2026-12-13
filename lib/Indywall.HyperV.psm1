@@ -501,7 +501,57 @@ function New-IWFirewallVm {
     return $disk
 }
 
-Export-ModuleMember -Function Initialize-IWLog, Write-IWLog, Write-IWStep, Write-IWInfo, Write-IWOk,
+# -- Indywall-Setup.exe ------------------------------------------------------
+
+<#
+.SYNOPSIS
+  What the setup window needs to know about this computer: whether Hyper-V
+  is there, the physical adapters (with the external switch that uses one
+  already), the VMs' names and the free memory.
+#>
+function Get-IWSetupInfo {
+    $info = [ordered]@{ HyperV = 'ready'; Adapters = @(); Vms = @(); FreeMemoryGB = (Get-IWHostMemory).FreeGB }
+    $service = Get-Service vmms -ErrorAction SilentlyContinue
+    if (-not $service -or -not (Get-Command Get-VMSwitch -ErrorAction SilentlyContinue)) { $info.HyperV = 'missing' }
+    elseif ($service.Status -ne 'Running') { $info.HyperV = 'stopped' }
+    if ($info.HyperV -ne 'ready') { return [pscustomobject]$info }
+
+    $info.Vms = @(Get-VM | ForEach-Object { $_.Name })
+    $switches = @(Get-VMSwitch | Where-Object { $_.SwitchType -eq 'External' })
+    # the internet connection is on the adapter itself, or on this
+    # computer's port of the switch that uses the adapter
+    $routed = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | ForEach-Object { $_.InterfaceAlias })
+    $info.Adapters = @(foreach ($adapter in (Get-IWWanCandidates)) {
+        $switch = $switches | Where-Object { $_.NetAdapterInterfaceDescription -eq $adapter.InterfaceDescription } | Select-Object -First 1
+        $name = if ($switch) { $switch.Name } else { '' }
+        [pscustomobject]@{
+            Name        = $adapter.Name
+            Description = $adapter.InterfaceDescription
+            Up          = $adapter.Status -eq 'Up'
+            Switch      = $name
+            Preferred   = ($routed -contains $adapter.Name) -or ($routed -contains "vEthernet ($name)")
+        }
+    })
+    return [pscustomobject]$info
+}
+
+<#
+.SYNOPSIS
+  Turns Hyper-V on (Windows 10/11 Pro and Enterprise, or Windows Server),
+  without restarting.
+#>
+function Enable-IWHyperV {
+    if ((Get-CimInstance Win32_OperatingSystem).ProductType -ne 1) {
+        Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -ErrorAction Stop | Out-Null
+        return
+    }
+    if (-not (Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All)) {
+        throw 'This edition of Windows has no Hyper-V. Use Windows 10/11 Pro or Enterprise, or Windows Server.'
+    }
+    Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -All -NoRestart -ErrorAction Stop | Out-Null
+}
+
+Export-ModuleMember -Function Get-IWSetupInfo, Enable-IWHyperV, Initialize-IWLog, Write-IWLog, Write-IWStep, Write-IWInfo, Write-IWOk,
     Write-IWWarn, Write-IWAction, Test-IWElevated, Get-IWHostMemory, Wait-IWCondition, Test-IWTcpPort, Test-IWIsoChecksum,
     Get-IWWanCandidates, Resolve-IWWanAdapter, New-IWSwitch, Disable-IWAdapterVmq, Set-IWHostLanDhcp,
     Get-IWHostLanAddress, Set-IWHostLanStatic, Reset-IWHostLanLease, Request-IWHostLanLease,
