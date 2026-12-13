@@ -307,3 +307,6 @@ try {
 
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed) { exit 1 }
+# GitHub's PowerShell step exits with $LASTEXITCODE, which a command the tests
+# ran (an install that is meant to fail) may have left at 1
+exit 0
