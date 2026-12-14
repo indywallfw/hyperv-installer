@@ -20,10 +20,10 @@
   firewall got after the install, whichever it is.
 
 .EXAMPLE
-  .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.13.1-dvd-amd64.iso
+  .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.18.1-dvd-amd64.iso
 
 .EXAMPLE
-  .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.13.1-dvd-amd64.iso -WanAdapter Ethernet -MemoryGB 16
+  .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.18.1-dvd-amd64.iso -WanAdapter Ethernet -MemoryGB 16
 
 .NOTES
   Without -MemoryGB the VM gets 8 GB, or less (down to 4 GB) when this
