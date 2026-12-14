@@ -246,6 +246,10 @@ try {
     foreach ($file in 'Install-Indywall.ps1', 'Uninstall-Indywall.ps1', 'lib\Indywall.HyperV.psm1') {
         Assert-Equal (Get-Sum (Join-Path $root $file)) (Get-Sum (Join-Path $space.Root $file)) "$file from the EXE"
     }
+    # nothing in the EXE, code or scripts, names a folder of the computer it was built on
+    $bytes = [IO.File]::ReadAllBytes($exe)
+    $text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+    Assert-Equal '' (([regex]::Matches($text, '[A-Za-z]:\\[\w .\\-]{4,}') | ForEach-Object Value) -join ', ') 'fixed folders in the EXE'
     function Invoke-Install {
         param([string]$Script)
         Set-Content (Join-Path $space.Root 'Install-Indywall.ps1') $Script

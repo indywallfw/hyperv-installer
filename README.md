@@ -51,7 +51,7 @@ The scripts
 -----------
 
 ```powershell
-.\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.13.1-dvd-amd64.iso
+.\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.18.1-dvd-amd64.iso
 ```
 
 If PowerShell refuses with "is not digitally signed", Windows has marked
@@ -65,7 +65,7 @@ Get-ChildItem -Recurse | Unblock-File
 Or bypass the policy for a single run without changing any settings:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Install-Indywall.ps1 -IsoPath D:\Indywall\images\Indywall_1.0.13.1-dvd-amd64.iso
+powershell -ExecutionPolicy Bypass -File .\Install-Indywall.ps1 -IsoPath .\Indywall_1.0.18.1-dvd-amd64.iso
 ```
 
 ```
