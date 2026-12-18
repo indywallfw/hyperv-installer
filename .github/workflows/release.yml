@@ -1,0 +1,65 @@
+# Publishes Indywall-Setup.exe as a GitHub release, so the README's
+# download link always gives the newest one. Push a tag to release:
+#
+#   git tag -a v1.0.0 -m "Indywall Setup 1.0.0"
+#   git push origin v1.0.0
+#
+# The EXE does not change with Indywall releases: it downloads the newest
+# Indywall image from mirror.indywall.com when it runs. Tag a new version
+# only when the EXE or the scripts change.
+#
+# Code signing is optional: with the secrets CODESIGN_PFX (the .pfx file,
+# base64) and CODESIGN_PASSWORD set, the EXE is signed; without them it is
+# not, and Windows SmartScreen warns when it is started.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+      - run: .\tests\Test-Indywall.ps1
+      - run: .\tests\Test-Setup.ps1
+      - name: Import the code signing certificate
+        id: cert
+        env:
+          CODESIGN_PFX: ${{ secrets.CODESIGN_PFX }}
+          CODESIGN_PASSWORD: ${{ secrets.CODESIGN_PASSWORD }}
+        run: |
+          if (-not $env:CODESIGN_PFX) { Write-Output 'No code signing certificate: the EXE is not signed.'; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CODESIGN_PFX))
+          $password = ConvertTo-SecureString $env:CODESIGN_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          "thumbprint=$($certificate.Thumbprint)" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit 0
+      - name: Build Indywall-Setup.exe
+        env:
+          THUMBPRINT: ${{ steps.cert.outputs.thumbprint }}
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          .\Build-Setup.ps1 -Version $version -CertificateThumbprint $env:THUMBPRINT
+          $hash = (Get-FileHash dist\Indywall-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Indywall-Setup.exe" | Out-File dist\Indywall-Setup.exe.sha256 -Encoding ascii
+          exit 0
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          Download **Indywall-Setup.exe**, start it on the Windows computer with Hyper-V and press Install. It downloads the newest Indywall image from mirror.indywall.com, checks its signature and creates the firewall VM. See the [README](https://github.com/${{ github.repository }}#readme).
+          "@
+          gh release create '${{ github.ref_name }}' dist\Indywall-Setup.exe dist\Indywall-Setup.exe.sha256 --title "Indywall Setup ${{ github.ref_name }}" --notes $notes --verify-tag
+          exit $LASTEXITCODE

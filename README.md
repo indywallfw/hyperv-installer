@@ -8,8 +8,48 @@ at first boot. This script prepares Hyper-V and the VM; the Indywall
 installer itself runs in the VM console, where you choose the disk and set
 the root password.
 
+Quick start
+-----------
+
+You need a Windows 10/11 Pro, Enterprise or Education computer, or Windows
+Server, with:
+
+- a network adapter connected to the internet, which becomes the firewall's
+  WAN;
+- 8 GB of free memory for the firewall (4 GB at least) and about 20 GB of
+  free disk;
+- your Indywall licence key. It can also be entered later on the
+  firewall's Indywall > License page; until then the firewall runs in
+  restricted mode.
+
+Then:
+
+1. **Download [Indywall-Setup.exe](https://github.com/indywallfw/hyperv-installer/releases/latest/download/Indywall-Setup.exe)**
+   (from the [newest release](https://github.com/indywallfw/hyperv-installer/releases/latest)).
+2. **Start it** and allow it to make changes. If Windows says "Windows
+   protected your PC", click **More info**, then **Run anyway**: the EXE is
+   not code-signed yet. If Hyper-V is not turned on, press **Turn on
+   Hyper-V**, restart Windows when that is done, then start Setup again.
+3. **Check the choices and press Install.** Pick the adapter that connects
+   to the internet. Setup downloads the newest Indywall image (about
+   2.8 GB) from `mirror.indywall.com`, checks its signature and creates the
+   VM.
+4. **Finish the installation in the VM's console**, which opens by itself.
+   Log in as `installer` with the password `indywall`, choose the disk, set
+   a root password (at least 8 characters) and enter your licence key when
+   asked (or leave it for later). The VM restarts into the installed firewall.
+5. **Open the web GUI.** Setup waits for the firewall, then opens its
+   address, normally `https://10.23.5.1`. Accept the certificate warning
+   (the certificate is self-signed at first) and log in as `root` with the
+   password you set.
+
+The firewall's LAN is the `Indywall-LAN` switch on this computer. To put
+other computers behind it, connect the LAN to a physical adapter or use
+the firewall from VMs on that switch.
+
 Two ways to use it: `Indywall-Setup.exe`, one file that also downloads the
-image, or the scripts with an ISO you have.
+image, or the scripts with an ISO you have. The rest of this page describes
+both in detail.
 
 Indywall-Setup.exe
 ------------------
@@ -46,6 +86,18 @@ The result is `dist\Indywall-Setup.exe`. Give it to customers signed
 downloaded. The image it installs comes from tools'
 `indywall/publish-image.sh`, run after each release; the EXE itself does
 not change with releases.
+
+To publish a new EXE for the Quick start link, push a tag:
+
+```powershell
+git tag -a v1.0.1 -m "Indywall Setup 1.0.1"
+git push origin v1.0.1
+```
+
+GitHub Actions (`.github/workflows/release.yml`) runs the tests, builds the
+EXE with that version and attaches it, with its SHA-256, to a release of
+that name. It is signed when the repository has the secrets `CODESIGN_PFX`
+(the certificate's `.pfx`, base64) and `CODESIGN_PASSWORD`.
 
 The scripts
 -----------
